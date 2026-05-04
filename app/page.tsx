@@ -1,6 +1,7 @@
 import PipelineMonitor from '@/components/PipelineMonitor'
 import ModelHealth from '@/components/ModelHealth'
 import ChatPanel from '@/components/ChatPanel'
+import DatasetAnalyzer from '@/components/DatasetAnalyzer'
 
 export default function Home() {
   return (
@@ -23,6 +24,7 @@ export default function Home() {
       </div>
 
       <ChatPanel />
+      <DatasetAnalyzer />
     </main>
   )
 }

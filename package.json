@@ -8,14 +8,16 @@
     "start": "next start"
   },
   "dependencies": {
-    "groq-sdk": "^1.1.2",
-    "next": "^16.2.4",
-    "openai": "^4.47.1",
+    "groq-sdk": "^0.9.1",
+    "next": "^15.3.4",
+    "papaparse": "^5.5.3",
     "react": "^18",
-    "react-dom": "^18"
+    "react-dom": "^18",
+    "recharts": "^2.15.4"
   },
   "devDependencies": {
     "@types/node": "^20",
+    "@types/papaparse": "^5.5.2",
     "@types/react": "^18",
     "@types/react-dom": "^18",
     "autoprefixer": "^10.0.1",
