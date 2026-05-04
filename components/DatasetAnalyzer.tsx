@@ -5,27 +5,44 @@ import Papa from 'papaparse'
 
 type Row = Record<string, string | number>
 
+interface Props {
+  onDataLoad?: (rows: Row[], cols: string[], fileName: string) => void
+}
+
 let RechartsLib: any = null
 
 const CHART_TYPES = [
-  { value: 'bar',            label: '📊 Bar Chart (Horizontal)' },
-  { value: 'column',        label: '📊 Column Chart (Vertical)' },
-  { value: 'stacked_bar',   label: '📊 Stacked Bar Chart' },
-  { value: 'stacked_column',label: '📊 Stacked Column Chart' },
-  { value: 'line',          label: '📈 Line Chart' },
-  { value: 'smooth_line',   label: '📈 Smooth Line Chart' },
-  { value: 'step_line',     label: '📈 Step Line Chart' },
-  { value: 'area',          label: '🏔️ Area Chart' },
-  { value: 'stacked_area',  label: '🏔️ Stacked Area Chart' },
-  { value: 'pie',           label: '🥧 Pie Chart' },
-  { value: 'donut',         label: '🍩 Donut Chart' },
-  { value: 'scatter',       label: '🔵 Scatter Plot' },
-  { value: 'radar',         label: '🕸️ Radar Chart' },
-  { value: 'radial_bar',    label: '🎯 Radial Bar Chart' },
-  { value: 'composed',      label: '🔀 Combo Chart (Bar + Line)' },
-  { value: 'treemap',       label: '🟦 Treemap' },
-  { value: 'funnel',        label: '🔻 Funnel Chart' },
+  { value: 'bar',             label: '📊 Bar Chart (Horizontal)' },
+  { value: 'column',         label: '📊 Column Chart (Vertical)' },
+  { value: 'stacked_bar',    label: '📊 Stacked Bar Chart' },
+  { value: 'stacked_column', label: '📊 Stacked Column Chart' },
+  { value: 'line',           label: '📈 Line Chart' },
+  { value: 'smooth_line',    label: '📈 Smooth Line Chart' },
+  { value: 'step_line',      label: '📈 Step Line Chart' },
+  { value: 'area',           label: '🏔️ Area Chart' },
+  { value: 'stacked_area',   label: '🏔️ Stacked Area Chart' },
+  { value: 'pie',            label: '🥧 Pie Chart' },
+  { value: 'donut',          label: '🍩 Donut Chart' },
+  { value: 'scatter',        label: '🔵 Scatter Plot' },
+  { value: 'radar',          label: '🕸️ Radar Chart' },
+  { value: 'radial_bar',     label: '🎯 Radial Bar Chart' },
+  { value: 'composed',       label: '🔀 Combo Chart (Bar + Line)' },
+  { value: 'treemap',        label: '🟦 Treemap' },
+  { value: 'funnel',         label: '🔻 Funnel Chart' },
 ]
+
+function isSemiNumeric(values: (string | number)[]): boolean {
+  const sample = values.slice(0, 10).filter(v => v !== null && v !== undefined && v !== '')
+  if (sample.length === 0) return false
+  const numericCount = sample.filter(v => !isNaN(parseFloat(String(v).replace(/[^0-9.]/g, '')))).length
+  return numericCount >= sample.length * 0.6
+}
+
+function toNum(val: string | number): number {
+  if (typeof val === 'number') return val
+  const parsed = parseFloat(String(val).replace(/[^0-9.]/g, ''))
+  return isNaN(parsed) ? 0 : parsed
+}
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -36,7 +53,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   )
 }
 
-export default function DatasetAnalyzer() {
+export default function DatasetAnalyzer({ onDataLoad }: Props) {
   const [data, setData] = useState<Row[]>([])
   const [headers, setHeaders] = useState<string[]>([])
   const [fileName, setFileName] = useState('')
@@ -53,6 +70,7 @@ export default function DatasetAnalyzer() {
   const chartContainerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
+  // 1. Load recharts on mount
   useEffect(() => {
     import('recharts').then(lib => {
       RechartsLib = lib
@@ -60,6 +78,19 @@ export default function DatasetAnalyzer() {
     })
   }, [])
 
+  // 2. Auto-correct Y key if non-numeric after recharts + data loads
+  useEffect(() => {
+    if (!rechartsReady || !data.length || !headers.length) return
+    const isCurrentYValid = isSemiNumeric(data.slice(0, 10).map(r => r[yKey]))
+    if (!isCurrentYValid) {
+      const numCols = headers.filter(h =>
+        isSemiNumeric(data.slice(0, 10).map(r => r[h]))
+      )
+      if (numCols.length > 0) setYKey(numCols[0])
+    }
+  }, [rechartsReady, data, headers])
+
+  // 3. ResizeObserver for auto chart height
   useEffect(() => {
     if (!chartContainerRef.current) return
     const observer = new ResizeObserver(entries => {
@@ -88,11 +119,16 @@ export default function DatasetAnalyzer() {
         setHeaders(cols)
         setInsight('')
         setChartExplanation('')
-        const numericCols = cols.filter(c => typeof rows[0][c] === 'number')
-        const nonNumericCol = cols.find(c => typeof rows[0][c] !== 'number')
+        const numericCols = cols.filter(c =>
+          isSemiNumeric(rows.slice(0, 10).map(r => r[c]))
+        )
+        const nonNumericCol = cols.find(c =>
+          !isSemiNumeric(rows.slice(0, 10).map(r => r[c]))
+        )
         setXKey(nonNumericCol ?? cols[0])
         setYKey(numericCols[0] ?? cols[1] ?? cols[0])
         setY2Key(numericCols[1] ?? '')
+        onDataLoad?.(rows, cols, file.name)
       }
     })
   }
@@ -114,7 +150,9 @@ export default function DatasetAnalyzer() {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: [{ role: 'user', content: prompt }] })
+        body: JSON.stringify({
+          messages: [{ role: 'user', content: prompt }]
+        })
       })
       const reader = res.body?.getReader()
       const decoder = new TextDecoder()
@@ -145,16 +183,21 @@ Last 3 rows: ${JSON.stringify(data.slice(-3))}`
 
   function explainChart() {
     if (!data.length || !xKey || !yKey) return
-    const chartData = data.slice(0, 20)
-    const values = chartData.map(r => ({ x: r[xKey], y: r[yKey] }))
-    const maxVal = chartData.reduce((a, b) => (Number(b[yKey]) > Number(a[yKey]) ? b : a), chartData[0])
-    const minVal = chartData.reduce((a, b) => (Number(b[yKey]) < Number(a[yKey]) ? b : a), chartData[0])
+    const chartData = data.slice(0, 20).map(r => ({
+      ...r,
+      [yKey]: toNum(r[yKey]),
+      ...(y2Key ? { [y2Key]: toNum(r[y2Key]) } : {})
+    }))
+    const maxVal = chartData.reduce((a, b) =>
+      Number(b[yKey]) > Number(a[yKey]) ? b : a, chartData[0])
+    const minVal = chartData.reduce((a, b) =>
+      Number(b[yKey]) < Number(a[yKey]) ? b : a, chartData[0])
     const chartLabel = CHART_TYPES.find(c => c.value === chartType)?.label ?? chartType
     streamAI(
       `I have a ${chartLabel} with:
 - X Axis: "${xKey}"
 - Y Axis: "${yKey}"
-- Chart data (first 20 rows): ${JSON.stringify(values)}
+- Chart data (first 20 rows): ${JSON.stringify(chartData.map(r => ({ x: r[xKey], y: r[yKey] })))}
 - Highest value: ${xKey}="${maxVal[xKey]}" with ${yKey}=${maxVal[yKey]}
 - Lowest value: ${xKey}="${minVal[xKey]}" with ${yKey}=${minVal[yKey]}
 
@@ -166,9 +209,30 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
 
   function renderChart() {
     if (!rechartsReady || !RechartsLib) {
-      return <p className="text-slate-500 text-sm text-center py-10">Loading chart library...</p>
+      return (
+        <p className="text-slate-500 text-sm text-center py-10">
+          Loading chart library...
+        </p>
+      )
     }
     if (!xKey || !yKey) return null
+
+    const isYNumeric = data.slice(0, 5).some(r =>
+      !isNaN(parseFloat(String(r[yKey]).replace(/[^0-9.]/g, '')))
+    )
+    if (!isYNumeric) {
+      return (
+        <div className="flex flex-col items-center justify-center py-12 text-center">
+          <p className="text-2xl mb-2">⚠️</p>
+          <p className="text-yellow-400 text-sm font-semibold">
+            "{yKey}" is not a numeric column
+          </p>
+          <p className="text-slate-500 text-xs mt-1">
+            Please select a numeric column for the Y Axis
+          </p>
+        </div>
+      )
+    }
 
     const {
       ResponsiveContainer, BarChart, Bar, LineChart, Line,
@@ -180,7 +244,12 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
       XAxis, YAxis, CartesianGrid, Tooltip, Legend
     } = RechartsLib
 
-    const chartData = data.slice(0, 20)
+    const chartData = data.slice(0, 20).map(r => ({
+      ...r,
+      [yKey]: toNum(r[yKey]),
+      ...(y2Key ? { [y2Key]: toNum(r[y2Key]) } : {})
+    }))
+
     const COLORS = [
       '#3b82f6','#8b5cf6','#10b981','#f59e0b',
       '#ef4444','#06b6d4','#f97316','#84cc16',
@@ -202,19 +271,10 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
       case 'bar':
         return (
           <ResponsiveContainer width="100%" height={chartHeight}>
-            <BarChart
-              data={chartData}
-              layout="vertical"
-              margin={{ top: 10, right: 24, left: 80, bottom: 10 }}
-            >
+            <BarChart data={chartData} layout="vertical" margin={{ top: 10, right: 24, left: 80, bottom: 10 }}>
               <CartesianGrid {...gridStyle} />
               <XAxis type="number" tick={axisStyle} />
-              <YAxis
-                type="category"
-                dataKey={xKey}
-                tick={{ ...axisStyle, fontSize: 10 }}
-                width={75}
-              />
+              <YAxis type="category" dataKey={xKey} tick={{ ...axisStyle, fontSize: 10 }} width={75} />
               <Tooltip contentStyle={tooltipStyle} />
               <Legend wrapperStyle={{ color: '#94a3b8' }} />
               <Bar dataKey={yKey} fill="#3b82f6" radius={[0, 4, 4, 0]} />
@@ -227,13 +287,7 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
           <ResponsiveContainer width="100%" height={chartHeight}>
             <BarChart {...commonProps}>
               <CartesianGrid {...gridStyle} />
-              <XAxis
-                dataKey={xKey}
-                tick={{ ...axisStyle, fontSize: 10 }}
-                angle={-35}
-                textAnchor="end"
-                interval={0}
-              />
+              <XAxis dataKey={xKey} tick={{ ...axisStyle, fontSize: 10 }} angle={-35} textAnchor="end" interval={0} />
               <YAxis tick={axisStyle} />
               <Tooltip contentStyle={tooltipStyle} />
               <Legend wrapperStyle={{ color: '#94a3b8' }} />
@@ -245,25 +299,14 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
       case 'stacked_bar':
         return (
           <ResponsiveContainer width="100%" height={chartHeight}>
-            <BarChart
-              data={chartData}
-              layout="vertical"
-              margin={{ top: 10, right: 24, left: 80, bottom: 10 }}
-            >
+            <BarChart data={chartData} layout="vertical" margin={{ top: 10, right: 24, left: 80, bottom: 10 }}>
               <CartesianGrid {...gridStyle} />
               <XAxis type="number" tick={axisStyle} />
-              <YAxis
-                type="category"
-                dataKey={xKey}
-                tick={{ ...axisStyle, fontSize: 10 }}
-                width={75}
-              />
+              <YAxis type="category" dataKey={xKey} tick={{ ...axisStyle, fontSize: 10 }} width={75} />
               <Tooltip contentStyle={tooltipStyle} />
               <Legend wrapperStyle={{ color: '#94a3b8' }} />
               <Bar dataKey={yKey} stackId="a" fill="#3b82f6" />
-              {y2Key && (
-                <Bar dataKey={y2Key} stackId="a" fill="#8b5cf6" radius={[0, 4, 4, 0]} />
-              )}
+              {y2Key && <Bar dataKey={y2Key} stackId="a" fill="#8b5cf6" radius={[0, 4, 4, 0]} />}
             </BarChart>
           </ResponsiveContainer>
         )
@@ -273,20 +316,12 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
           <ResponsiveContainer width="100%" height={chartHeight}>
             <BarChart {...commonProps}>
               <CartesianGrid {...gridStyle} />
-              <XAxis
-                dataKey={xKey}
-                tick={{ ...axisStyle, fontSize: 10 }}
-                angle={-35}
-                textAnchor="end"
-                interval={0}
-              />
+              <XAxis dataKey={xKey} tick={{ ...axisStyle, fontSize: 10 }} angle={-35} textAnchor="end" interval={0} />
               <YAxis tick={axisStyle} />
               <Tooltip contentStyle={tooltipStyle} />
               <Legend wrapperStyle={{ color: '#94a3b8' }} />
               <Bar dataKey={yKey} stackId="a" fill="#3b82f6" />
-              {y2Key && (
-                <Bar dataKey={y2Key} stackId="a" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
-              )}
+              {y2Key && <Bar dataKey={y2Key} stackId="a" fill="#8b5cf6" radius={[4, 4, 0, 0]} />}
             </BarChart>
           </ResponsiveContainer>
         )
@@ -296,33 +331,12 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
           <ResponsiveContainer width="100%" height={chartHeight}>
             <LineChart {...commonProps}>
               <CartesianGrid {...gridStyle} />
-              <XAxis
-                dataKey={xKey}
-                tick={{ ...axisStyle, fontSize: 10 }}
-                angle={-35}
-                textAnchor="end"
-                interval={0}
-              />
+              <XAxis dataKey={xKey} tick={{ ...axisStyle, fontSize: 10 }} angle={-35} textAnchor="end" interval={0} />
               <YAxis tick={axisStyle} />
               <Tooltip contentStyle={tooltipStyle} />
               <Legend wrapperStyle={{ color: '#94a3b8' }} />
-              <Line
-                type="linear"
-                dataKey={yKey}
-                stroke="#3b82f6"
-                strokeWidth={2}
-                dot={{ r: 3 }}
-                activeDot={{ r: 5 }}
-              />
-              {y2Key && (
-                <Line
-                  type="linear"
-                  dataKey={y2Key}
-                  stroke="#8b5cf6"
-                  strokeWidth={2}
-                  dot={{ r: 3 }}
-                />
-              )}
+              <Line type="linear" dataKey={yKey} stroke="#3b82f6" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+              {y2Key && <Line type="linear" dataKey={y2Key} stroke="#8b5cf6" strokeWidth={2} dot={{ r: 3 }} />}
             </LineChart>
           </ResponsiveContainer>
         )
@@ -332,33 +346,12 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
           <ResponsiveContainer width="100%" height={chartHeight}>
             <LineChart {...commonProps}>
               <CartesianGrid {...gridStyle} />
-              <XAxis
-                dataKey={xKey}
-                tick={{ ...axisStyle, fontSize: 10 }}
-                angle={-35}
-                textAnchor="end"
-                interval={0}
-              />
+              <XAxis dataKey={xKey} tick={{ ...axisStyle, fontSize: 10 }} angle={-35} textAnchor="end" interval={0} />
               <YAxis tick={axisStyle} />
               <Tooltip contentStyle={tooltipStyle} />
               <Legend wrapperStyle={{ color: '#94a3b8' }} />
-              <Line
-                type="monotone"
-                dataKey={yKey}
-                stroke="#10b981"
-                strokeWidth={2}
-                dot={{ r: 3 }}
-                activeDot={{ r: 5 }}
-              />
-              {y2Key && (
-                <Line
-                  type="monotone"
-                  dataKey={y2Key}
-                  stroke="#f59e0b"
-                  strokeWidth={2}
-                  dot={{ r: 3 }}
-                />
-              )}
+              <Line type="monotone" dataKey={yKey} stroke="#10b981" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+              {y2Key && <Line type="monotone" dataKey={y2Key} stroke="#f59e0b" strokeWidth={2} dot={{ r: 3 }} />}
             </LineChart>
           </ResponsiveContainer>
         )
@@ -368,33 +361,12 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
           <ResponsiveContainer width="100%" height={chartHeight}>
             <LineChart {...commonProps}>
               <CartesianGrid {...gridStyle} />
-              <XAxis
-                dataKey={xKey}
-                tick={{ ...axisStyle, fontSize: 10 }}
-                angle={-35}
-                textAnchor="end"
-                interval={0}
-              />
+              <XAxis dataKey={xKey} tick={{ ...axisStyle, fontSize: 10 }} angle={-35} textAnchor="end" interval={0} />
               <YAxis tick={axisStyle} />
               <Tooltip contentStyle={tooltipStyle} />
               <Legend wrapperStyle={{ color: '#94a3b8' }} />
-              <Line
-                type="step"
-                dataKey={yKey}
-                stroke="#f97316"
-                strokeWidth={2}
-                dot={{ r: 3 }}
-                activeDot={{ r: 5 }}
-              />
-              {y2Key && (
-                <Line
-                  type="step"
-                  dataKey={y2Key}
-                  stroke="#ec4899"
-                  strokeWidth={2}
-                  dot={{ r: 3 }}
-                />
-              )}
+              <Line type="step" dataKey={yKey} stroke="#f97316" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+              {y2Key && <Line type="step" dataKey={y2Key} stroke="#ec4899" strokeWidth={2} dot={{ r: 3 }} />}
             </LineChart>
           </ResponsiveContainer>
         )
@@ -404,32 +376,12 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
           <ResponsiveContainer width="100%" height={chartHeight}>
             <AreaChart {...commonProps}>
               <CartesianGrid {...gridStyle} />
-              <XAxis
-                dataKey={xKey}
-                tick={{ ...axisStyle, fontSize: 10 }}
-                angle={-35}
-                textAnchor="end"
-                interval={0}
-              />
+              <XAxis dataKey={xKey} tick={{ ...axisStyle, fontSize: 10 }} angle={-35} textAnchor="end" interval={0} />
               <YAxis tick={axisStyle} />
               <Tooltip contentStyle={tooltipStyle} />
               <Legend wrapperStyle={{ color: '#94a3b8' }} />
-              <Area
-                type="monotone"
-                dataKey={yKey}
-                stroke="#3b82f6"
-                fill="#3b82f620"
-                strokeWidth={2}
-              />
-              {y2Key && (
-                <Area
-                  type="monotone"
-                  dataKey={y2Key}
-                  stroke="#8b5cf6"
-                  fill="#8b5cf620"
-                  strokeWidth={2}
-                />
-              )}
+              <Area type="monotone" dataKey={yKey} stroke="#3b82f6" fill="#3b82f620" strokeWidth={2} />
+              {y2Key && <Area type="monotone" dataKey={y2Key} stroke="#8b5cf6" fill="#8b5cf620" strokeWidth={2} />}
             </AreaChart>
           </ResponsiveContainer>
         )
@@ -439,34 +391,12 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
           <ResponsiveContainer width="100%" height={chartHeight}>
             <AreaChart {...commonProps}>
               <CartesianGrid {...gridStyle} />
-              <XAxis
-                dataKey={xKey}
-                tick={{ ...axisStyle, fontSize: 10 }}
-                angle={-35}
-                textAnchor="end"
-                interval={0}
-              />
+              <XAxis dataKey={xKey} tick={{ ...axisStyle, fontSize: 10 }} angle={-35} textAnchor="end" interval={0} />
               <YAxis tick={axisStyle} />
               <Tooltip contentStyle={tooltipStyle} />
               <Legend wrapperStyle={{ color: '#94a3b8' }} />
-              <Area
-                type="monotone"
-                dataKey={yKey}
-                stackId="1"
-                stroke="#3b82f6"
-                fill="#3b82f640"
-                strokeWidth={2}
-              />
-              {y2Key && (
-                <Area
-                  type="monotone"
-                  dataKey={y2Key}
-                  stackId="1"
-                  stroke="#8b5cf6"
-                  fill="#8b5cf640"
-                  strokeWidth={2}
-                />
-              )}
+              <Area type="monotone" dataKey={yKey} stackId="1" stroke="#3b82f6" fill="#3b82f640" strokeWidth={2} />
+              {y2Key && <Area type="monotone" dataKey={y2Key} stackId="1" stroke="#8b5cf6" fill="#8b5cf640" strokeWidth={2} />}
             </AreaChart>
           </ResponsiveContainer>
         )
@@ -476,15 +406,9 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
           <ResponsiveContainer width="100%" height={chartHeight}>
             <PieChart>
               <Pie
-                data={chartData}
-                dataKey={yKey}
-                nameKey={xKey}
-                cx="50%"
-                cy="50%"
-                outerRadius="70%"
-                label={({ name, percent }: any) =>
-                  `${name} (${(percent * 100).toFixed(0)}%)`
-                }
+                data={chartData} dataKey={yKey} nameKey={xKey}
+                cx="50%" cy="50%" outerRadius="70%"
+                label={({ name, percent }: any) => `${name} (${(percent * 100).toFixed(0)}%)`}
                 labelLine
               >
                 {chartData.map((_: any, i: number) => (
@@ -502,16 +426,9 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
           <ResponsiveContainer width="100%" height={chartHeight}>
             <PieChart>
               <Pie
-                data={chartData}
-                dataKey={yKey}
-                nameKey={xKey}
-                cx="50%"
-                cy="50%"
-                innerRadius="40%"
-                outerRadius="70%"
-                label={({ name, percent }: any) =>
-                  `${name} (${(percent * 100).toFixed(0)}%)`
-                }
+                data={chartData} dataKey={yKey} nameKey={xKey}
+                cx="50%" cy="50%" innerRadius="40%" outerRadius="70%"
+                label={({ name, percent }: any) => `${name} (${(percent * 100).toFixed(0)}%)`}
               >
                 {chartData.map((_: any, i: number) => (
                   <Cell key={i} fill={COLORS[i % COLORS.length]} />
@@ -530,10 +447,7 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
               <CartesianGrid {...gridStyle} />
               <XAxis dataKey={xKey} name={xKey} tick={axisStyle} />
               <YAxis dataKey={yKey} name={yKey} tick={axisStyle} />
-              <Tooltip
-                contentStyle={tooltipStyle}
-                cursor={{ strokeDasharray: '3 3' }}
-              />
+              <Tooltip contentStyle={tooltipStyle} cursor={{ strokeDasharray: '3 3' }} />
               <Scatter name={yKey} data={chartData} fill="#3b82f6" />
             </ScatterChart>
           </ResponsiveContainer>
@@ -544,27 +458,10 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
           <ResponsiveContainer width="100%" height={chartHeight}>
             <RadarChart cx="50%" cy="50%" outerRadius="70%" data={chartData}>
               <PolarGrid stroke="#334155" />
-              <PolarAngleAxis
-                dataKey={xKey}
-                tick={{ fill: '#94a3b8', fontSize: 11 }}
-              />
+              <PolarAngleAxis dataKey={xKey} tick={{ fill: '#94a3b8', fontSize: 11 }} />
               <PolarRadiusAxis tick={{ fill: '#64748b', fontSize: 9 }} />
-              <Radar
-                name={yKey}
-                dataKey={yKey}
-                stroke="#3b82f6"
-                fill="#3b82f6"
-                fillOpacity={0.3}
-              />
-              {y2Key && (
-                <Radar
-                  name={y2Key}
-                  dataKey={y2Key}
-                  stroke="#8b5cf6"
-                  fill="#8b5cf6"
-                  fillOpacity={0.3}
-                />
-              )}
+              <Radar name={yKey} dataKey={yKey} stroke="#3b82f6" fill="#3b82f6" fillOpacity={0.3} />
+              {y2Key && <Radar name={y2Key} dataKey={y2Key} stroke="#8b5cf6" fill="#8b5cf6" fillOpacity={0.3} />}
               <Tooltip contentStyle={tooltipStyle} />
               <Legend wrapperStyle={{ color: '#94a3b8' }} />
             </RadarChart>
@@ -574,13 +471,7 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
       case 'radial_bar':
         return (
           <ResponsiveContainer width="100%" height={chartHeight}>
-            <RadialBarChart
-              cx="50%"
-              cy="50%"
-              innerRadius="10%"
-              outerRadius="90%"
-              data={chartData}
-            >
+            <RadialBarChart cx="50%" cy="50%" innerRadius="10%" outerRadius="90%" data={chartData}>
               <RadialBar
                 label={{ fill: '#94a3b8', position: 'insideStart', fontSize: 10 }}
                 background
@@ -601,26 +492,12 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
           <ResponsiveContainer width="100%" height={chartHeight}>
             <ComposedChart {...commonProps}>
               <CartesianGrid {...gridStyle} />
-              <XAxis
-                dataKey={xKey}
-                tick={{ ...axisStyle, fontSize: 10 }}
-                angle={-35}
-                textAnchor="end"
-                interval={0}
-              />
+              <XAxis dataKey={xKey} tick={{ ...axisStyle, fontSize: 10 }} angle={-35} textAnchor="end" interval={0} />
               <YAxis tick={axisStyle} />
               <Tooltip contentStyle={tooltipStyle} />
               <Legend wrapperStyle={{ color: '#94a3b8' }} />
               <Bar dataKey={yKey} fill="#3b82f640" stroke="#3b82f6" radius={[4, 4, 0, 0]} />
-              {y2Key && (
-                <Line
-                  type="monotone"
-                  dataKey={y2Key}
-                  stroke="#f59e0b"
-                  strokeWidth={2}
-                  dot={{ r: 3 }}
-                />
-              )}
+              {y2Key && <Line type="monotone" dataKey={y2Key} stroke="#f59e0b" strokeWidth={2} dot={{ r: 3 }} />}
             </ComposedChart>
           </ResponsiveContainer>
         )
@@ -629,42 +506,19 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
         return (
           <ResponsiveContainer width="100%" height={chartHeight}>
             <Treemap
-              data={chartData}
-              dataKey={yKey}
-              nameKey={xKey}
-              aspectRatio={4 / 3}
-              stroke="#0f172a"
+              data={chartData} dataKey={yKey} nameKey={xKey}
+              aspectRatio={4 / 3} stroke="#0f172a"
               content={({ x, y, width, height, name, value, index }: any) => (
                 <g>
-                  <rect
-                    x={x} y={y} width={width} height={height}
-                    fill={COLORS[index % COLORS.length]}
-                    stroke="#0f172a"
-                    strokeWidth={2}
-                    rx={4}
-                  />
+                  <rect x={x} y={y} width={width} height={height}
+                    fill={COLORS[index % COLORS.length]} stroke="#0f172a" strokeWidth={2} rx={4} />
                   {width > 40 && height > 25 && (
-                    <text
-                      x={x + width / 2}
-                      y={y + height / 2}
-                      textAnchor="middle"
-                      fill="#fff"
-                      fontSize={11}
-                      fontWeight="500"
-                    >
-                      {String(name).length > 12
-                        ? String(name).slice(0, 12) + '…'
-                        : name}
+                    <text x={x + width / 2} y={y + height / 2} textAnchor="middle" fill="#fff" fontSize={11} fontWeight="500">
+                      {String(name).length > 12 ? String(name).slice(0, 12) + '…' : name}
                     </text>
                   )}
                   {width > 40 && height > 42 && (
-                    <text
-                      x={x + width / 2}
-                      y={y + height / 2 + 16}
-                      textAnchor="middle"
-                      fill="#ffffffaa"
-                      fontSize={10}
-                    >
+                    <text x={x + width / 2} y={y + height / 2 + 16} textAnchor="middle" fill="#ffffffaa" fontSize={10}>
                       {value}
                     </text>
                   )}
@@ -683,13 +537,7 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
                 {chartData.map((_: any, i: number) => (
                   <Cell key={i} fill={COLORS[i % COLORS.length]} />
                 ))}
-                <LabelList
-                  position="center"
-                  fill="#fff"
-                  stroke="none"
-                  dataKey={xKey}
-                  fontSize={11}
-                />
+                <LabelList position="center" fill="#fff" stroke="none" dataKey={xKey} fontSize={11} />
               </Funnel>
             </FunnelChart>
           </ResponsiveContainer>
@@ -704,16 +552,14 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
     }
   }
 
-  const numericHeaders = headers.filter(
-    h => data.length && typeof data[0][h] === 'number'
+  const numericHeaders = headers.filter(h =>
+    data.length && isSemiNumeric(data.slice(0, 10).map(r => r[h]))
   )
   const needsY2 = [
     'stacked_bar','stacked_column','stacked_area','composed',
     'radar','line','smooth_line','step_line','area'
   ].includes(chartType)
-
-  const selectClass =
-    'bg-slate-800 border border-slate-600 text-white text-sm rounded-lg px-3 py-2 outline-none focus:border-blue-500'
+  const selectClass = 'bg-slate-800 border border-slate-600 text-white text-sm rounded-lg px-3 py-2 outline-none focus:border-blue-500'
 
   return (
     <div className="rounded-xl border border-slate-700 bg-slate-900 p-5 mt-6">
@@ -727,10 +573,7 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
         className="border-2 border-dashed border-slate-600 rounded-xl p-8 text-center cursor-pointer hover:border-blue-500 hover:bg-slate-800 transition-all mb-5"
       >
         <input
-          ref={inputRef}
-          type="file"
-          accept=".csv"
-          className="hidden"
+          ref={inputRef} type="file" accept=".csv" className="hidden"
           onChange={e => e.target.files?.[0] && handleFile(e.target.files[0])}
         />
         {fileName ? (
@@ -740,9 +583,7 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
         ) : (
           <>
             <p className="text-2xl mb-2">📂</p>
-            <p className="text-slate-300 text-sm font-medium">
-              Drag & drop a CSV file here
-            </p>
+            <p className="text-slate-300 text-sm font-medium">Drag & drop a CSV file here</p>
             <p className="text-slate-500 text-xs mt-1">or click to browse</p>
           </>
         )}
@@ -757,19 +598,14 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
               { label: 'Columns', value: headers.length, color: 'text-white' },
               { label: 'Numeric Cols', value: numericHeaders.length, color: 'text-green-400' },
             ].map(s => (
-              <div
-                key={s.label}
-                className="bg-slate-800 border border-slate-700 rounded-lg px-4 py-2 text-center"
-              >
+              <div key={s.label} className="bg-slate-800 border border-slate-700 rounded-lg px-4 py-2 text-center">
                 <p className="text-xs text-slate-400">{s.label}</p>
                 <p className={`text-lg font-bold ${s.color}`}>{s.value}</p>
               </div>
             ))}
             <div className="bg-slate-800 border border-slate-700 rounded-lg px-4 py-2 text-center">
               <p className="text-xs text-slate-400">File</p>
-              <p className="text-xs font-medium text-blue-400 mt-1 truncate max-w-[140px]">
-                {fileName}
-              </p>
+              <p className="text-xs font-medium text-blue-400 mt-1 truncate max-w-[140px]">{fileName}</p>
             </div>
           </div>
 
@@ -780,10 +616,7 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
               <thead>
                 <tr>
                   {headers.map(h => (
-                    <th
-                      key={h}
-                      className="text-left px-3 py-2 bg-slate-800 border border-slate-700 text-blue-400 whitespace-nowrap"
-                    >
+                    <th key={h} className="text-left px-3 py-2 bg-slate-800 border border-slate-700 text-blue-400 whitespace-nowrap">
                       {h}
                     </th>
                   ))}
@@ -791,15 +624,9 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
               </thead>
               <tbody>
                 {data.slice(0, 5).map((row, i) => (
-                  <tr
-                    key={i}
-                    className={i % 2 === 0 ? 'bg-slate-900' : 'bg-slate-800/50'}
-                  >
+                  <tr key={i} className={i % 2 === 0 ? 'bg-slate-900' : 'bg-slate-800/50'}>
                     {headers.map(h => (
-                      <td
-                        key={h}
-                        className="px-3 py-1.5 border border-slate-700 whitespace-nowrap"
-                      >
+                      <td key={h} className="px-3 py-1.5 border border-slate-700 whitespace-nowrap">
                         {String(row[h] ?? '')}
                       </td>
                     ))}
@@ -812,11 +639,7 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
           {/* Chart Controls */}
           <div className="flex flex-wrap gap-3 mb-4 items-end">
             <Field label="Chart Type">
-              <select
-                value={chartType}
-                onChange={e => setChartType(e.target.value)}
-                className={`${selectClass} max-w-[230px]`}
-              >
+              <select value={chartType} onChange={e => setChartType(e.target.value)} className={`${selectClass} max-w-[230px]`}>
                 {CHART_TYPES.map(c => (
                   <option key={c.value} value={c.value}>{c.label}</option>
                 ))}
@@ -825,24 +648,14 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
 
             {!['pie','donut','treemap','funnel','radial_bar'].includes(chartType) && (
               <Field label="X Axis">
-                <select
-                  value={xKey}
-                  onChange={e => setXKey(e.target.value)}
-                  className={selectClass}
-                >
-                  {headers.map(h => (
-                    <option key={h} value={h}>{h}</option>
-                  ))}
+                <select value={xKey} onChange={e => setXKey(e.target.value)} className={selectClass}>
+                  {headers.map(h => <option key={h} value={h}>{h}</option>)}
                 </select>
               </Field>
             )}
 
             <Field label="Y Axis (numeric)">
-              <select
-                value={yKey}
-                onChange={e => setYKey(e.target.value)}
-                className={selectClass}
-              >
+              <select value={yKey} onChange={e => setYKey(e.target.value)} className={selectClass}>
                 {(numericHeaders.length > 0 ? numericHeaders : headers).map(h => (
                   <option key={h} value={h}>{h}</option>
                 ))}
@@ -851,11 +664,7 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
 
             {needsY2 && (
               <Field label="Y2 Axis (optional)">
-                <select
-                  value={y2Key}
-                  onChange={e => setY2Key(e.target.value)}
-                  className={selectClass}
-                >
+                <select value={y2Key} onChange={e => setY2Key(e.target.value)} className={selectClass}>
                   <option value="">— None —</option>
                   {(numericHeaders.length > 0 ? numericHeaders : headers).map(h => (
                     <option key={h} value={h}>{h}</option>
@@ -864,38 +673,26 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
               </Field>
             )}
 
-            <button
-              onClick={analyzeWithAI}
-              disabled={streaming}
-              className="px-5 py-2 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold disabled:opacity-50 transition-colors"
-            >
+            <button onClick={analyzeWithAI} disabled={streaming}
+              className="px-5 py-2 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold disabled:opacity-50 transition-colors">
               {streaming ? '🤖 Analyzing...' : '🤖 Analyze with AI'}
             </button>
           </div>
 
           {/* Chart */}
-          <div
-            ref={chartContainerRef}
-            className="bg-slate-800 rounded-xl p-4 mb-4 border border-slate-700 w-full"
-          >
+          <div ref={chartContainerRef} className="bg-slate-800 rounded-xl p-4 mb-4 border border-slate-700 w-full">
             <p className="text-xs text-slate-400 mb-3">
-              Showing first 20 rows · X:{' '}
-              <span className="text-blue-400">{xKey}</span> · Y:{' '}
+              Showing first 20 rows · X: <span className="text-blue-400">{xKey}</span> · Y:{' '}
               <span className="text-blue-400">{yKey}</span>
-              {y2Key && (
-                <> · Y2: <span className="text-purple-400">{y2Key}</span></>
-              )}
+              {y2Key && <> · Y2: <span className="text-purple-400">{y2Key}</span></>}
             </p>
             {renderChart()}
           </div>
 
           {/* Explain Chart Button */}
           <div className="flex justify-end mb-5">
-            <button
-              onClick={explainChart}
-              disabled={explaining}
-              className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold disabled:opacity-50 transition-colors"
-            >
+            <button onClick={explainChart} disabled={explaining}
+              className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold disabled:opacity-50 transition-colors">
               {explaining ? '💬 Explaining...' : '💬 Explain this chart'}
             </button>
           </div>
@@ -903,12 +700,8 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
           {/* Chart Explanation */}
           {chartExplanation && (
             <div className="rounded-xl bg-slate-800 border border-blue-800 p-4 mb-5">
-              <p className="text-xs text-blue-400 font-semibold mb-2">
-                💬 Chart Explanation
-              </p>
-              <p className="text-sm text-slate-200 leading-relaxed">
-                {chartExplanation}
-              </p>
+              <p className="text-xs text-blue-400 font-semibold mb-2">💬 Chart Explanation</p>
+              <p className="text-sm text-slate-200 leading-relaxed">{chartExplanation}</p>
               {explaining && (
                 <span className="inline-block w-1.5 h-4 bg-blue-400 animate-pulse ml-1 align-middle" />
               )}
@@ -918,12 +711,8 @@ Explain this chart in simple terms: what it shows, what the peak and lowest poin
           {/* AI Full Dataset Analysis */}
           {insight && (
             <div className="rounded-xl bg-slate-800 border border-purple-800 p-5">
-              <p className="text-xs text-purple-400 font-semibold mb-3">
-                🤖 AI Analysis
-              </p>
-              <p className="text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
-                {insight}
-              </p>
+              <p className="text-xs text-purple-400 font-semibold mb-3">🤖 AI Analysis</p>
+              <p className="text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">{insight}</p>
               {streaming && (
                 <span className="inline-block w-1.5 h-4 bg-purple-400 animate-pulse ml-1 align-middle" />
               )}

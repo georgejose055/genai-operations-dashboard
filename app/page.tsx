@@ -1,30 +1,38 @@
-import PipelineMonitor from '@/components/PipelineMonitor'
-import ModelHealth from '@/components/ModelHealth'
-import ChatPanel from '@/components/ChatPanel'
+'use client'
+
+import { useState } from 'react'
+import PipelineDashboard from '@/components/PipelineDashboard'
+import StreamingChat from '@/components/StreamingChat'
 import DatasetAnalyzer from '@/components/DatasetAnalyzer'
 
+type Row = Record<string, string | number>
+
 export default function Home() {
+  const [sharedData, setSharedData] = useState<Row[]>([])
+  const [sharedHeaders, setSharedHeaders] = useState<string[]>([])
+  const [sharedFileName, setSharedFileName] = useState('')
+
   return (
-    <main className="min-h-screen p-6">
-      <header className="mb-8 flex items-center justify-between border-b border-slate-700 pb-4">
-        <div>
-          <h1 className="text-2xl font-bold text-white">GenAI Operations Dashboard</h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Real-time pipeline monitoring · LLM health · Streaming inference
-          </p>
-        </div>
-        <span className="px-3 py-1 rounded-full text-xs font-semibold bg-green-900 text-green-300 border border-green-700">
-          ● Live
-        </span>
-      </header>
+    <main className="min-h-screen bg-slate-950 text-white p-6">
+      <div className="max-w-6xl mx-auto">
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        <PipelineMonitor />
-        <ModelHealth />
+        <PipelineDashboard />
+
+        <StreamingChat
+          data={sharedData}
+          headers={sharedHeaders}
+          fileName={sharedFileName}
+        />
+
+        <DatasetAnalyzer
+          onDataLoad={(rows, cols, name) => {
+            setSharedData(rows)
+            setSharedHeaders(cols)
+            setSharedFileName(name)
+          }}
+        />
+
       </div>
-
-      <ChatPanel />
-      <DatasetAnalyzer />
     </main>
   )
 }
